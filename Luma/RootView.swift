@@ -86,11 +86,12 @@ struct EditorActions: View {
             Button(settings ? "✓  Appliquer les réglages" : "→  Afficher sur le panneau") {
                 if settings { store.apply() } else { store.display() }
             }.buttonStyle(PrimaryButton())
-                .disabled(!settings && store.tab == .message && PixelRenderer.validationError(store.draft.message) != nil)
+                .disabled(store.isSendingDisplay ||
+                          (!settings && store.tab == .message && PixelRenderer.validationError(store.draft.message) != nil))
                 .accessibilityIdentifier(settings ? "apply" : "send")
             Button(settings ? "Déconnecter" : "Effacer le panneau") {
                 store.sheet = settings ? .disconnect : .clear
-            }.buttonStyle(QuietButton())
+            }.buttonStyle(QuietButton()).disabled(!settings && store.isSendingDisplay)
         }.padding(.horizontal, 24).padding(.top, 8)
             .frame(maxWidth: 560).frame(maxWidth: .infinity).background(Color("bg"))
     }

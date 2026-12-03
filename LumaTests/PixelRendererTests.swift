@@ -12,6 +12,24 @@ final class PixelRendererTests: XCTestCase {
 
         draft.brightness = 0
         XCTAssertEqual(Array(PixelRenderer.displaySettingsPacket(draft)), [0x0A, 0, 130, 200, 255])
+
+        draft.brightness = 40
+        draft.color = LEDColor(red: 0, green: 127, blue: 255)
+        XCTAssertEqual(Array(PixelRenderer.displaySettingsPacket(draft)), [0x0A, 40, 0, 127, 255])
+    }
+
+    func testLEDColorStorageReadsLegacyPresetsAndValidatesCustomChannels() throws {
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        let storedColors = Data(#"["Citron","Blanc","Ambre","Corail","Azur","Lavande",[0,127,255]]"#.utf8)
+        let colors: [LEDColor] = [.citron, .white, .amber, .coral, .blue, .lavender,
+                                  LEDColor(red: 0, green: 127, blue: 255)]
+        XCTAssertEqual(try decoder.decode([LEDColor].self, from: storedColors), colors)
+        XCTAssertEqual(try encoder.encode(colors), storedColors)
+
+        for invalid in ["[-1,127,255]", "[0,127,256]", "[0,127]", "[0,127,255,42]"] {
+            XCTAssertThrowsError(try decoder.decode(LEDColor.self, from: Data(invalid.utf8)))
+        }
     }
 
     func testSpectrumRespondsToFrequencyAndSilence() throws {
@@ -85,16 +103,38 @@ final class PixelRendererTests: XCTestCase {
         XCTAssertFalse(first.joined().contains(true))
         XCTAssertTrue(PixelRenderer.grid(draft: draft, panel: .rgb, icon: false, offset: 12).joined().contains(true))
     }
-    func testCustomDrawingCoversAllFourSquares() {
-        var pixels = Array(repeating: false, count: 256)
-        for column in [0, 8, 16, 24, 31] { pixels[column] = true }
-        pixels[255] = true
-        let grid = PixelRenderer.grid(draft: Draft(), panel: .rgb, icon: true, drawing: pixels)
-        for column in [0, 8, 16, 24, 31] { XCTAssertTrue(grid[0][column]) }
-        XCTAssertTrue(grid[7][31])
-        XCTAssertEqual(grid.joined().filter { $0 }.count, 6)
-        var off = Draft(); off.isOn = false
-        XCTAssertFalse(PixelRenderer.grid(draft: off, panel: .rgb, icon: true, drawing: pixels).joined().contains(true))
+    func testRGBDrawingPacketsPreserveEveryChannelAndPosition() {
+        var pixels = Array(repeating: LEDColor.black, count: 256)
+        pixels[0] = .coral
+        pixels[5] = .citron
+        pixels[32] = .blue
+        pixels[255] = .lavender
+        let packets = PixelRenderer.rgbFramePackets(pixels).map { Array($0) }
+        XCTAssertEqual(packets.count, 46)
+        for (index, packet) in packets.enumerated() {
+            let offset = index * 17
+            XCTAssertEqual(Array(packet.prefix(3)), [0x22, UInt8(offset & 255), UInt8(offset >> 8)])
+            XCTAssertEqual(packet.count, min(17, 768 - offset) + 3)
+        }
+        let bytes = packets.flatMap { $0.dropFirst(3) }
+        XCTAssertEqual(bytes.count, 768)
+        XCTAssertEqual(Array(bytes[0..<3]), [255, 118, 105])
+        XCTAssertEqual(Array(bytes[15..<18]), [217, 255, 133])
+        XCTAssertEqual(Array(bytes[96..<99]), [130, 200, 255])
+        XCTAssertEqual(Array(bytes.suffix(3)), [186, 172, 255])
+        XCTAssertEqual(Array(bytes[3..<15]), Array(repeating: 0, count: 12))
+        XCTAssertTrue(PixelRenderer.rgbFramePackets([.citron]).isEmpty)
+    }
+
+    func testAllColorsAreDistinctAtSupportedBrightnessLevels() {
+        let pixels = PixelRenderer.allColors
+        XCTAssertEqual(pixels.count, 256)
+        for brightness in 3...100 {
+            func scale(_ channel: UInt8) -> UInt8 { UInt8((Int(channel) * brightness + 50) / 100) }
+            let lit = Set(pixels.map { LEDColor(red: scale($0.red), green: scale($0.green), blue: scale($0.blue)) })
+            XCTAssertEqual(lit.count, 256, "Luminosité \(brightness) %")
+            XCTAssertFalse(lit.contains(.black))
+        }
     }
 
     func testScrollPacketsMatchPreviewAndRespectPacketLimits() {
@@ -179,40 +219,44 @@ final class PixelRendererTests: XCTestCase {
 
     func testStrokeLocksModeAndFillsPixelsBetweenSamples() {
         let size = CGSize(width: 320, height: 320)
-        var pixels = Array(repeating: false, count: 256)
-        pixels[7] = true
+        var pixels = Array(repeating: LEDColor.black, count: 256)
+        pixels[7] = .coral
         var stroke = DrawingStroke()
-        stroke.paint(at: CGPoint(x: 20, y: 20), size: size, pixels: &pixels)
-        stroke.paint(at: CGPoint(x: 300, y: 20), size: size, pixels: &pixels)
-        stroke.paint(at: CGPoint(x: 20, y: 20), size: size, pixels: &pixels)
-        XCTAssertTrue(pixels[0..<8].allSatisfy { $0 })
-        XCTAssertEqual(pixels.filter { $0 }.count, 8)
+        stroke.paint(at: CGPoint(x: 20, y: 20), size: size, pixels: &pixels, brush: .blue)
+        stroke.paint(at: CGPoint(x: 300, y: 20), size: size, pixels: &pixels, brush: .blue)
+        stroke.paint(at: CGPoint(x: 20, y: 20), size: size, pixels: &pixels, brush: .blue)
+        XCTAssertTrue(pixels[0..<8].allSatisfy { $0 == .blue })
+        XCTAssertEqual(pixels.filter { $0 != .black }.count, 8)
         stroke = DrawingStroke()
-        stroke.paint(at: CGPoint(x: 20, y: 20), size: size, pixels: &pixels)
-        stroke.paint(at: CGPoint(x: 300, y: 20), size: size, pixels: &pixels)
-        XCTAssertFalse(pixels.contains(true))
+        stroke.paint(at: CGPoint(x: 20, y: 20), size: size, pixels: &pixels, brush: .blue)
+        stroke.paint(at: CGPoint(x: 300, y: 20), size: size, pixels: &pixels, brush: .blue)
+        XCTAssertTrue(pixels.allSatisfy { $0 == .black })
+        XCTAssertEqual(DrawingStroke.paintColor(on: .blue, brush: .coral), .coral)
+        XCTAssertEqual(DrawingStroke.paintColor(on: .coral, brush: .black), .black)
     }
 
     func testStrokePaintsEachSquareWithoutChangingOthers() {
-        var pixels = Array(repeating: false, count: 256)
+        var pixels = Array(repeating: LEDColor.black, count: 256)
         for square in 0..<4 {
             var stroke = DrawingStroke()
-            stroke.paint(at: CGPoint(x: 5, y: 5), size: CGSize(width: 80, height: 80), pixels: &pixels, columnOffset: square * 8)
+            stroke.paint(at: CGPoint(x: 5, y: 5), size: CGSize(width: 80, height: 80), pixels: &pixels,
+                         brush: .lavender, columnOffset: square * 8)
         }
-        XCTAssertEqual(pixels.enumerated().filter { $0.element }.map(\.offset), [0, 8, 16, 24])
+        XCTAssertEqual(pixels.enumerated().filter { $0.element == .lavender }.map(\.offset), [0, 8, 16, 24])
     }
 
     func testStrokeIgnoresOutsidePointsAndKeepsModeOnReentry() {
         let size = CGSize(width: 320, height: 320)
-        var pixels = Array(repeating: false, count: 256)
+        var pixels = Array(repeating: LEDColor.black, count: 256)
         var stroke = DrawingStroke()
-        stroke.paint(at: CGPoint(x: -10, y: 20), size: size, pixels: &pixels)
-        XCTAssertNil(stroke.mode)
-        stroke.paint(at: CGPoint(x: 20, y: 20), size: size, pixels: &pixels)
-        stroke.paint(at: CGPoint(x: 400, y: 20), size: size, pixels: &pixels)
-        stroke.paint(at: CGPoint(x: 300, y: 300), size: size, pixels: &pixels)
-        XCTAssertEqual(pixels.filter { $0 }.count, 2)
-        XCTAssertTrue(pixels[0]); XCTAssertTrue(pixels[231])
+        stroke.paint(at: CGPoint(x: -10, y: 20), size: size, pixels: &pixels, brush: .amber)
+        XCTAssertNil(stroke.color)
+        stroke.paint(at: CGPoint(x: 20, y: 20), size: size, pixels: &pixels, brush: .amber)
+        stroke.paint(at: CGPoint(x: 400, y: 20), size: size, pixels: &pixels, brush: .amber)
+        stroke.paint(at: CGPoint(x: 300, y: 300), size: size, pixels: &pixels, brush: .amber)
+        XCTAssertEqual(pixels.filter { $0 != .black }.count, 2)
+        XCTAssertEqual(pixels[0], .amber)
+        XCTAssertEqual(pixels[231], .amber)
     }
 
 }

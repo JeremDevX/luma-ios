@@ -57,7 +57,7 @@ final class StoreTests: XCTestCase {
     }
 
     func testClearPreservesDraftAndDisconnectPreservesSettings() {
-        let store = LumaStore(defaults: defaults)
+        let store = LumaStore(defaults: defaults) { _, complete in complete(true) }
         store.session = .ready(.rgb)
         store.display()
         XCTAssertNotNil(store.displayedDraft)
@@ -71,7 +71,7 @@ final class StoreTests: XCTestCase {
     }
 
     func testInvalidOrOfflineMessageCannotBeSent() {
-        let store = LumaStore(defaults: defaults)
+        let store = LumaStore(defaults: defaults) { _, complete in complete(true) }
         store.display()
         XCTAssertNil(store.displayedDraft)
         store.session = .ready(.rgb)
@@ -91,18 +91,19 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.draft, Draft())
     }
     func testDrawingPersistsAndDisplayedContentIsIndependent() {
-        let store = LumaStore(defaults: defaults)
+        let store = LumaStore(defaults: defaults) { _, complete in complete(true) }
         store.session = .ready(.rgb); store.tab = .icons; store.isDrawing = true
-        store.drawing[63] = true
+        store.drawing[63] = .coral
         store.display()
-        XCTAssertEqual(store.displayedDrawing?[63], true)
-        XCTAssertEqual(LumaStore(defaults: defaults).drawing[63], true)
+        XCTAssertEqual(store.displayedDrawing?[63], .coral)
+        XCTAssertEqual(LumaStore(defaults: defaults).drawing[63], .coral)
         store.clearDrawing()
-        XCTAssertFalse(store.drawing.contains(true))
-        XCTAssertEqual(store.displayedDrawing?[63], true)
+        XCTAssertFalse(store.hasDrawing)
+        XCTAssertEqual(store.displayedDrawing?[63], .coral)
         store.disconnect()
-        XCTAssertEqual(store.displayedDrawing?[63], true)
+        XCTAssertEqual(store.displayedDrawing?[63], .coral)
         XCTAssertEqual(store.session, .selection)
+        store.session = .ready(.rgb)
         store.clear()
         XCTAssertNil(store.displayedDrawing)
     }
@@ -114,7 +115,7 @@ final class StoreTests: XCTestCase {
         let restored = LumaStore(defaults: defaults)
         XCTAssertEqual(restored.draft.message, "SALUT")
         XCTAssertEqual(restored.drawing.count, 256)
-        XCTAssertFalse(restored.drawing.contains(true))
+        XCTAssertFalse(restored.hasDrawing)
         XCTAssertNotNil(restored.storageError)
     }
 
@@ -126,17 +127,25 @@ final class StoreTests: XCTestCase {
         XCTAssertNil(store.selectedDrawing)
         store.toggleDrawingFavorite()
         XCTAssertTrue(store.drawingFavorites.isEmpty)
-        store.drawing[0] = true; store.draft.color = .blue
+        let color = LEDColor(red: 0, green: 127, blue: 255)
+        store.drawing[0] = color
+        store.drawing[255] = .lavender
+        store.draft.color = color
         store.toggleDrawingFavorite()
+        store.draft.color = .blue
+        XCTAssertTrue(store.isDrawingFavorite)
         store.validateDrawing()
         XCTAssertFalse(store.isDrawing)
         XCTAssertEqual(store.selectedDrawing?.id, store.drawingFavorites.first?.id)
-        store.drawing[0] = false
-        XCTAssertEqual(store.selectedDrawing?.pixels[0], true)
-        let restored = LumaStore(defaults: defaults)
+        store.drawing[0] = .black
+        XCTAssertEqual(store.selectedDrawing?.pixels[0], color)
+        let restored = LumaStore(defaults: defaults) { _, complete in complete(true) }
+        XCTAssertEqual(restored.draft.color, .blue)
         let favorite = restored.drawingFavorites[0]
+        XCTAssertEqual(favorite.pixels[0], color)
+        XCTAssertEqual(favorite.pixels[255], .lavender)
         restored.selectDrawing(favorite)
-        XCTAssertTrue(restored.drawing[0])
+        XCTAssertEqual(restored.drawing, favorite.pixels)
         XCTAssertEqual(restored.draft.color, .blue)
         restored.session = .ready(.rgb); restored.tab = .icons
         restored.display()
@@ -145,38 +154,118 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(LumaStore(defaults: defaults).drawingFavorites.isEmpty)
     }
 
+    func testAllColorsSelectionDisplaysWithoutChangingDrawing() {
+        let store = LumaStore(defaults: defaults) { _, complete in complete(true) }
+        store.session = .ready(.rgb)
+        store.tab = .icons
+        store.drawing[0] = .coral
+        store.validateDrawing()
+        store.selectAllColors()
+        XCTAssertTrue(store.isColorTestSelected)
+        XCTAssertEqual(store.iconPixels, PixelRenderer.allColors)
+        store.display()
+        XCTAssertEqual(store.displayedDrawing, PixelRenderer.allColors)
+        XCTAssertTrue(store.displayedColorTest)
+        XCTAssertEqual(store.drawing[0], .coral)
+        XCTAssertTrue(store.drawingFavorites.isEmpty)
+        store.selectPictogram(.heart)
+        XCTAssertNil(store.iconPixels)
+        XCTAssertEqual(store.displayedDrawing, PixelRenderer.allColors)
+        store.display()
+        XCTAssertNil(store.displayedDrawing)
+        XCTAssertFalse(store.displayedColorTest)
+    }
+
+    func testFailedRGBSendKeepsLastConfirmedFrameAndSettingsCanResendIt() {
+        var sent = [[Data]]()
+        var finish: ((Bool) -> Void)?
+        let store = LumaStore(defaults: defaults) { packets, complete in
+            sent.append(packets)
+            finish = complete
+        }
+        store.session = .ready(.rgb)
+        store.tab = .icons
+        store.drawing[0] = .coral
+        store.validateDrawing()
+        let drawing = store.drawing
+        store.display()
+        XCTAssertTrue(store.isSendingDisplay)
+        XCTAssertNil(store.displayedDrawing)
+        XCTAssertEqual(Array(sent[0].dropFirst(2)), PixelRenderer.rgbFramePackets(drawing))
+        store.selectAllColors()
+        store.display()
+        XCTAssertEqual(sent.count, 1)
+        finish?(true)
+        XCTAssertFalse(store.isSendingDisplay)
+        XCTAssertEqual(store.displayedDrawing, drawing)
+        store.sheet = nil
+        store.display()
+        XCTAssertEqual(Array(sent[1].dropFirst(2)), PixelRenderer.rgbFramePackets(PixelRenderer.allColors))
+        finish?(false)
+        XCTAssertNil(store.sheet)
+        XCTAssertNotNil(store.storageError)
+        XCTAssertEqual(store.displayedDrawing, drawing)
+
+        store.draft.brightness = 75
+        store.apply()
+        XCTAssertEqual(Array(sent[2][0]).prefix(2), [0x0A, 75])
+        XCTAssertEqual(Array(sent[2].dropFirst(2)), PixelRenderer.rgbFramePackets(drawing))
+        finish?(true)
+        XCTAssertEqual(store.displayedDraft?.brightness, 75)
+    }
+
     func testDrawingFavoriteLimitAndCorruptData() {
         let store = LumaStore(defaults: defaults)
         for index in 0..<21 {
-            store.drawing = Array(repeating: false, count: 256)
-            store.drawing[index] = true
+            store.drawing = Array(repeating: .black, count: 256)
+            store.drawing[index] = .citron
             store.toggleDrawingFavorite()
         }
         XCTAssertEqual(store.drawingFavorites.count, 20)
         store.selectDrawing(store.drawingFavorites[0])
         store.toggleDrawingFavorite()
         XCTAssertEqual(store.drawingFavorites.count, 19)
-        defaults.set(Data("broken".utf8), forKey: "luma.drawingFavorites.v2")
+        defaults.set(Data("broken".utf8), forKey: "luma.drawingFavorites.v3")
         let restored = LumaStore(defaults: defaults)
         XCTAssertTrue(restored.drawingFavorites.isEmpty)
         XCTAssertNotNil(restored.storageError)
-        XCTAssertTrue(restored.drawing[0])
+        XCTAssertEqual(restored.drawing[0], .citron)
     }
 
     func testLegacyDrawingsRemainCenteredAndCanBeSavedWithoutOverwritingOriginal() throws {
         var old = Array(repeating: false, count: 64)
         old[0] = true; old[63] = true
         defaults.set(old, forKey: "luma.drawing.v1")
-        let favorite = DrawingFavorite(pixels: old, color: .blue)
-        defaults.set(try JSONEncoder().encode([favorite]), forKey: "luma.drawingFavorites.v1")
+        let favorite: [String: Any] = ["id": UUID().uuidString, "pixels": old, "color": "Azur"]
+        defaults.set(try JSONSerialization.data(withJSONObject: [favorite]), forKey: "luma.drawingFavorites.v1")
         let store = LumaStore(defaults: defaults)
-        XCTAssertTrue(store.drawing[12]); XCTAssertTrue(store.drawing[7 * 32 + 19])
-        XCTAssertEqual(store.drawingFavorites[0].pixels, store.drawing)
-        store.drawing[0] = true
+        XCTAssertEqual(store.drawing[12], .citron)
+        XCTAssertEqual(store.drawing[7 * 32 + 19], .citron)
+        XCTAssertEqual(store.drawingFavorites[0].pixels[12], .blue)
+        XCTAssertEqual(store.drawingFavorites[0].pixels[7 * 32 + 19], .blue)
+        store.draft.color = .amber
+        XCTAssertEqual(LumaStore(defaults: defaults).drawing[12], .citron)
+        store.drawing[0] = .coral
         store.toggleDrawingFavorite()
         XCTAssertEqual(defaults.array(forKey: "luma.drawing.v1") as? [Bool], old)
-        XCTAssertTrue(LumaStore(defaults: defaults).drawing[0])
+        XCTAssertEqual(LumaStore(defaults: defaults).drawing[0], .coral)
         XCTAssertEqual(LumaStore(defaults: defaults).drawingFavorites.count, 2)
+    }
+
+    func testLegacyFullWidthBlackDrawingKeepsItsShape() throws {
+        var old = Array(repeating: false, count: 256)
+        old[255] = true
+        var draft = Draft()
+        draft.color = .black
+        defaults.set(try JSONEncoder().encode(draft), forKey: "luma.draft.v1")
+        defaults.set(old, forKey: "luma.drawing.v2")
+        let favorite: [String: Any] = ["id": UUID().uuidString, "pixels": old, "color": [0, 0, 0]]
+        let legacy = try JSONSerialization.data(withJSONObject: [favorite])
+        defaults.set(legacy, forKey: "luma.drawingFavorites.v2")
+        let store = LumaStore(defaults: defaults)
+        XCTAssertEqual(store.drawing[255], .citron)
+        XCTAssertEqual(store.drawingFavorites.first?.pixels, store.drawing)
+        XCTAssertEqual(defaults.data(forKey: "luma.drawingFavorites.v2"), legacy)
     }
 
     func testWeatherMessageFromCurrentConditions() throws {

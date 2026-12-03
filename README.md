@@ -17,8 +17,9 @@ Aucune dépendance externe ni aucun compte nécessaires. La météo nécessite u
 
 - Une matrice Luma WS2812B de 32 × 8, soit 256 LED RGB. Défilement automatique au-delà de 5 caractères.
 - Saisie libre avec alphabet pixel partagé avec le prototype existant, accents français, limite de 60 caractères et validation des caractères non pris en charge.
-- Six couleurs pour les messages, icônes et dessins, dans l’aperçu et sur la matrice.
-- Six pictogrammes de 8 × 8 LED et un éditeur de dessin personnel 32 × 8, avec sélection du carré à dessiner, sauvegardé localement : glisser pour ajouter ou effacer, valider pour revenir aux Icônes, ajouter aux favoris pour garder la forme et la couleur.
+- Six couleurs en accès rapide et un sélecteur RGB de 0 à 255 par canal pour les messages, les pictogrammes et le pinceau.
+- Six pictogrammes de 8 × 8 LED et un éditeur de dessin 32 × 8 avec une couleur par LED. Choisir une couleur, toucher ou glisser pour peindre, puis utiliser la gomme pour effacer. Le brouillon et les favoris conservent les couleurs de chaque pixel.
+- **256 couleurs** dans **Icônes**, puis **Afficher sur le panneau** pour allumer les 256 LED ensemble avec un motif fixe. Les couleurs restent distinctes de 3 à 100 % de luminosité.
 - 20 dessins favoris rappelables depuis Icônes, en plus des messages favoris.
 - Favoris modifiables, conservés avec le message et les réglages entre les lancements.
 - Luminosité, modes Auto/Fixe/Toujours/Apparition, trois vitesses, pause de l’aperçu et allumage/extinction. Le mode Apparition affiche chaque mot successivement : cinq caractères par écran, mots plus longs découpés et compteur dans l’app.
@@ -28,7 +29,7 @@ Aucune dépendance externe ni aucun compte nécessaires. La météo nécessite u
 - Horloge synchronisée par l’iPhone, date et jour ; chronomètre, minuteur avec progression et Pomodoro.
 - Animations, messages surprise et deux messages quotidiens programmés pendant la connexion Bluetooth.
 - Météo de Grenoble sur demande, fournie via Open-Meteo lorsque l’iPhone a accès à Internet.
-- Aperçu animé et confirmation affichant le contenu du panneau virtuel.
+- Aperçu animé et confirmation après l’écriture Bluetooth.
 - Recherche et connexion Bluetooth LE au panneau ESP32-C3, commandes et déconnexion.
 - Police système Apple avec Dynamic Type, contrôles natifs et réduction des animations selon le réglage d’accessibilité.
 
@@ -40,7 +41,7 @@ Aucune dépendance externe ni aucun compte nécessaires. La météo nécessite u
 
 Le programme suppose un câblage en zigzag par colonnes, avec la première LED en haut à gauche. Si le L apparaît au mauvais endroit, adapter `MATRICE_PAR_COLONNES`, `DIN_A_DROITE` et `DIN_EN_BAS` en haut du programme. L’ordre de couleur par défaut est `NEO_GRB`.
 
-Le service Bluetooth de cette version exige l’app et le programme ESP32 correspondants. Un appareil à proximité peut commander le panneau via ce service sans authentification. Le défilement, l’horloge, les minuteurs et les animations continuent après déconnexion. Après coupure de courant, reconnecter l’iPhone pour synchroniser l’heure et reprogrammer les messages. Les messages programmés se déclenchent pendant une connexion Bluetooth active. Les anciens dessins 8 × 8 s’affichent centrés.
+Pour les dessins RGB et le mode **256 couleurs**, mettre à jour le programme ESP32 et utiliser le client iOS ou web correspondant. Les autres commandes restent compatibles avec le firmware précédent qui utilise le même service Bluetooth. Un appareil à proximité peut commander le panneau via ce service sans authentification. Le défilement, l’horloge, les minuteurs et les animations continuent après déconnexion. Après coupure de courant, reconnecter l’iPhone pour synchroniser l’heure et reprogrammer les messages. Les messages programmés se déclenchent pendant une connexion Bluetooth active. L’app restaure les anciens dessins. Les dessins 8 × 8 s’affichent centrés.
 
 ## Simulateur OBD sur Mac
 
@@ -66,6 +67,8 @@ La police Apple remplace Manrope à la demande de l’utilisateur. Les onglets, 
 ## Vérifier
 
 Dans Xcode : **⌘U** pour lancer les tests du schéma Luma. Les tests d’interface conservent leurs captures dans le rapport de test.
+
+Validation RGB du 3 décembre 2026. L’app compile pour iPhone. Les 35 tests unitaires et le parcours d’interface avec transport simulé réussissent sur iPhone 17e simulé. Le web compile, ses 70 tests réussissent et le parcours Chrome passe avec Bluetooth simulé. Le programme compile pour **ESP32C3 Dev Module** et le test C++ couvre la réception complète et la reprise après une interruption. La liaison et le rendu des nouvelles fonctions sur la matrice physique restent à vérifier.
 
 Validation du 18 novembre 2026. Le programme compile pour **ESP32C3 Dev Module** et les tests de rendu C++ passent. L’app compile pour iPhone et **30 tests unitaires** réussissent sur simulateur. Le câblage, la liaison Bluetooth et le rendu sur la matrice restent à vérifier.
 

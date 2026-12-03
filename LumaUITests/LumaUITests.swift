@@ -12,7 +12,7 @@ final class LumaUITests: XCTestCase {
         screenshot("02-Message")
         app.buttons["Azur"].tap()
         app.buttons["send"].tap()
-        XCTAssertTrue(app.staticTexts["Aperçu affiché"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Commande transmise"].waitForExistence(timeout: 3))
         app.buttons["OK"].tap()
         app.tabBars.buttons["Icônes"].tap()
         app.buttons["Cœur"].tap()
@@ -26,7 +26,7 @@ final class LumaUITests: XCTestCase {
         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.4)))
         app.buttons["pixel-7"].tap()
         app.buttons["pixel-0"].press(forDuration: 0.05, thenDragTo: app.buttons["pixel-7"])
-        for index in 0..<8 { XCTAssertEqual(app.buttons["pixel-\(index)"].value as? String, "Allumé") }
+        for index in 0..<8 { XCTAssertEqual(app.buttons["pixel-\(index)"].value as? String, "Azur") }
         app.buttons["pixel-0"].press(forDuration: 0.05, thenDragTo: app.buttons["pixel-7"])
         for index in 0..<8 { XCTAssertEqual(app.buttons["pixel-\(index)"].value as? String, "Éteint") }
         app.buttons["pixel-0"].tap()
@@ -40,7 +40,7 @@ final class LumaUITests: XCTestCase {
         app.buttons["validate-drawing"].tap()
         XCTAssertTrue(app.buttons["send"].waitForExistence(timeout: 3))
         app.buttons["send"].tap()
-        XCTAssertTrue(app.staticTexts["Aperçu affiché"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Commande transmise"].waitForExistence(timeout: 8))
         app.buttons["OK"].tap()
         app.buttons["＋ Créer un dessin"].tap()
         app.buttons["favorite-drawing"].tap()

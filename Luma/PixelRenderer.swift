@@ -31,14 +31,10 @@ enum PixelRenderer {
         mode == .always || (mode == .auto && normalize(text).count * 6 - 1 > panel.columns)
     }
 
-    static func grid(draft: Draft, panel: Panel, icon: Bool, offset: Int = 0, drawing: [Bool]? = nil) -> [[Bool]] {
+    static func grid(draft: Draft, panel: Panel, icon: Bool, offset: Int = 0) -> [[Bool]] {
         var grid = Array(repeating: Array(repeating: false, count: panel.columns), count: panel.rows)
         guard draft.isOn else { return grid }
         if icon {
-            if let drawing, drawing.count == panel.columns * panel.rows {
-                for index in drawing.indices { grid[index / panel.columns][index % panel.columns] = drawing[index] }
-                return grid
-            }
             stamp(draft.pictogram.bits, into: &grid, left: (panel.columns - 8) / 2, top: 0)
             return grid
         }
@@ -98,7 +94,7 @@ enum PixelRenderer {
     }
 
     static func displaySettingsPacket(_ draft: Draft) -> Data {
-        let rgb = draft.color.rgb
+        let rgb = draft.color
         return Data([0x0A, UInt8(draft.brightness.rounded()), rgb.red, rgb.green, rgb.blue])
     }
 
@@ -115,6 +111,21 @@ enum PixelRenderer {
                 }
             }
             return Data(packet)
+        }
+    }
+
+    static let allColors = (0..<256).map { index in
+        let x = index % 32, y = index / 32
+        return LEDColor(red: UInt8((x % 8) * 255 / 7), green: UInt8(y * 255 / 7), blue: UInt8(36 + (x / 8) * 73))
+    }
+
+    static func rgbFramePackets(_ pixels: [LEDColor]) -> [Data] {
+        guard pixels.count == 256 else { return [] }
+        let bytes = pixels.flatMap { [$0.red, $0.green, $0.blue] }
+        return stride(from: 0, to: bytes.count, by: 17).map { offset in
+            var packet = Data([0x22, UInt8(offset & 0xFF), UInt8(offset >> 8)])
+            packet.append(contentsOf: bytes[offset..<min(offset + 17, bytes.count)])
+            return packet
         }
     }
 

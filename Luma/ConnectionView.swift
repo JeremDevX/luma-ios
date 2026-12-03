@@ -51,9 +51,11 @@ struct ConnectionView: View {
 @MainActor final class LumaBluetooth: NSObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     private let service = CBUUID(string: "7A2F0008-CB86-4B6D-8F78-38D24B9E1940")
     private let command = CBUUID(string: "7A2F0002-CB86-4B6D-8F78-38D24B9E1940")
+    private let rgbCommand = CBUUID(string: "7A2F0022-CB86-4B6D-8F78-38D24B9E1940")
     private var central: CBCentralManager?
     private var peripheral: CBPeripheral?
     private var characteristic: CBCharacteristic?
+    private var rgbCharacteristic: CBCharacteristic?
     private var pending: [Data] = []
     private var completion: ((Bool) -> Void)?
     private var queue: [([Data], (Bool) -> Void)] = []
@@ -67,7 +69,7 @@ struct ConnectionView: View {
     func stop() {
         central?.stopScan()
         if let peripheral { central?.cancelPeripheralConnection(peripheral) }
-        peripheral = nil; characteristic = nil
+        peripheral = nil; characteristic = nil; rgbCharacteristic = nil
         finish(false)
     }
     private func scan() { central?.scanForPeripherals(withServices: [service]) }
@@ -82,16 +84,22 @@ struct ConnectionView: View {
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) { peripheral.discoverServices([service]) }
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) { onError?("Connexion impossible.") }
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        characteristic = nil; finish(false); onError?("Connexion Bluetooth interrompue.")
+        characteristic = nil; rgbCharacteristic = nil
+        finish(false); onError?("Connexion Bluetooth interrompue.")
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard error == nil, let found = peripheral.services?.first(where: { $0.uuid == service }) else { onError?("Service Luma introuvable."); return }
-        peripheral.discoverCharacteristics([command], for: found)
+        peripheral.discoverCharacteristics(nil, for: found)
     }
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard error == nil, let found = service.characteristics?.first(where: { $0.uuid == command && $0.properties.contains(.write) }) else { onError?("Commande Luma introuvable."); return }
-        characteristic = found; onReady?()
+        characteristic = found
+        rgbCharacteristic = service.characteristics?.first { $0.uuid == rgbCommand && $0.properties.contains(.write) }
+        onReady?()
     }
+
+    var requiresRGBUpdate: Bool { characteristic != nil && rgbCharacteristic == nil }
+
     func send(_ packets: [Data], completion: @escaping (Bool) -> Void) {
         queue.append((packets, completion))
         startNext()
@@ -99,7 +107,8 @@ struct ConnectionView: View {
     private func startNext() {
         guard completion == nil, !queue.isEmpty else { return }
         let job = queue.removeFirst()
-        guard peripheral?.state == .connected, characteristic != nil else {
+        guard peripheral?.state == .connected, characteristic != nil,
+              !requiresRGBUpdate || !job.0.contains(where: { $0.first == 0x22 }) else {
             job.1(false); startNext(); return
         }
         pending = job.0; completion = job.1; next()
@@ -119,8 +128,11 @@ struct ConnectionView: View {
     }
     private func next() {
         guard !pending.isEmpty else { finish(true); return }
-        guard let peripheral, let characteristic else { finish(false); return }
-        peripheral.writeValue(pending.removeFirst(), for: characteristic, type: .withResponse)
+        let packet = pending.removeFirst()
+        let destination = packet.first == 0x22 ? rgbCharacteristic : characteristic
+        guard let peripheral, let destination,
+              packet.count <= peripheral.maximumWriteValueLength(for: .withResponse) else { finish(false); return }
+        peripheral.writeValue(packet, for: destination, type: .withResponse)
     }
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         if error != nil { finish(false) } else { next() }

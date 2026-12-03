@@ -59,32 +59,124 @@ struct PanelIdentity: View {
     }
 }
 
+extension LEDColor {
+    var swiftUIColor: Color { Color(cgColor: cgColor) }
+
+    fileprivate var cgColor: CGColor {
+        CGColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+    }
+}
+
 struct ColorPalette: View {
     @Binding var selection: LEDColor
+    var title = "Couleur"
+    @State private var isEditing = false
+
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 4) {
             HStack {
-                Text("Couleur").font(.footnote.bold())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.footnote.bold())
+                    Text(selection.name).font(.caption.monospacedDigit()).foregroundStyle(Color("muted"))
+                        .accessibilityIdentifier("selected-led-color")
+                }
                 Spacer()
-                Text(selection.rawValue).font(.caption2).foregroundStyle(Color("muted"))
+                Button { isEditing = true } label: {
+                    HStack(spacing: 8) {
+                        Circle().fill(selection.swiftUIColor)
+                            .overlay(Circle().strokeBorder(Color("muted"), lineWidth: 1))
+                            .frame(width: 14, height: 14)
+                            .accessibilityHidden(true)
+                        Text("Personnaliser").font(.footnote.bold())
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityIdentifier("custom-color")
             }
             HStack(spacing: 0) {
-                ForEach(LEDColor.allCases) { color in
-                    if color != .citron { Spacer(minLength: 0) }
-                    Button { selection = color } label: {
-                        FigmaIcon(asset: color.swatch)
+                ForEach(LEDColor.presets, id: \.color) { preset in
+                    if preset.color != .citron { Spacer(minLength: 0) }
+                    Button { selection = preset.color } label: {
+                        FigmaIcon(asset: preset.swatch)
                             .overlay {
-                                if selection == color {
+                                if selection == preset.color {
                                     Circle().stroke(Color("text"), lineWidth: 1)
                                     Image(systemName: "checkmark").font(.caption.bold())
                                         .foregroundStyle(Color("ink"))
                                 }
                             }.frame(width: 44, height: 44)
                     }.buttonStyle(.plain)
-                        .accessibilityLabel(color.rawValue)
-                        .accessibilityAddTraits(selection == color ? .isSelected : [])
+                        .accessibilityLabel(preset.name)
+                        .accessibilityAddTraits(selection == preset.color ? .isSelected : [])
                 }
             }
+        }.sheet(isPresented: $isEditing) {
+            RGBColorEditor(color: selection) { selection = $0 }
+        }
+    }
+}
+
+private struct RGBColorEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var color: LEDColor
+    let apply: (LEDColor) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    RoundedRectangle(cornerRadius: 12).fill(color.swiftUIColor)
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color("line"), lineWidth: 1))
+                        .frame(height: 60)
+                        .accessibilityHidden(true)
+                    HStack {
+                        ColorPicker("Choisir visuellement", selection: visualColor, supportsOpacity: false)
+                        Text(color.hex).font(.callout.monospaced()).foregroundStyle(Color("muted"))
+                    }
+                    Divider()
+                    channel("Rouge", value: $color.red, identifier: "rgb-red")
+                    channel("Vert", value: $color.green, identifier: "rgb-green")
+                    channel("Bleu", value: $color.blue, identifier: "rgb-blue")
+                }.padding(24)
+            }.background(Color("bg"))
+                .navigationTitle("Couleur RGB")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Annuler") { dismiss() }
+                            .accessibilityIdentifier("cancel-custom-color")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Utiliser") {
+                            apply(color)
+                            dismiss()
+                        }.accessibilityIdentifier("use-custom-color")
+                    }
+                }
+        }
+    }
+
+    private var visualColor: Binding<CGColor> {
+        Binding { color.cgColor } set: { chosen in
+            guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+                  let components = chosen.converted(to: sRGB, intent: .relativeColorimetric, options: nil)?.components,
+                  components.count >= 3 else { return }
+            func byte(_ component: CGFloat) -> UInt8 {
+                UInt8(clamping: Int((component * 255).rounded()))
+            }
+            color = LEDColor(red: byte(components[0]), green: byte(components[1]), blue: byte(components[2]))
+        }
+    }
+
+    private func channel(_ title: String, value: Binding<UInt8>, identifier: String) -> some View {
+        let integer = Binding { Int(value.wrappedValue) } set: { value.wrappedValue = UInt8(clamping: $0) }
+        return VStack(spacing: 4) {
+            Stepper(value: integer, in: 0...255) {
+                Text("\(title) \(integer.wrappedValue)").monospacedDigit()
+            }
+            Slider(value: Binding { Double(integer.wrappedValue) } set: { integer.wrappedValue = Int($0.rounded()) },
+                   in: 0...255, step: 1) {
+                Text(title)
+            }.accessibilityIdentifier(identifier)
         }
     }
 }
@@ -93,7 +185,8 @@ struct PreviewPanel: View {
     let draft: Draft
     let panel: Panel
     var icon = false
-    var drawing: [Bool]? = nil
+    var drawing: [LEDColor]? = nil
+    var drawingName = "Dessin personnalisé"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var paused = false
@@ -112,17 +205,25 @@ struct PreviewPanel: View {
                 Spacer()
                 Text("\(panel.columns) × \(panel.rows)")
             }.font(.caption2.bold()).foregroundStyle(Color("muted"))
-            PixelGrid(grid: PixelRenderer.grid(draft: draft, panel: panel, icon: icon,
-                                               offset: reduceMotion ? (showingPages ? 0 : moving ? panel.columns : offset) : offset, drawing: drawing),
-                      color: Color(draft.color.asset),
-                      brightness: draft.brightness,
-                      visibleColumns: showingPages && !reduceMotion ? visibleColumns : nil)
+            Group {
+                if let drawing {
+                    PixelGrid(pixels: drawing, columns: panel.columns, brightness: draft.isOn ? draft.brightness : 0)
+                } else {
+                    PixelGrid(grid: PixelRenderer.grid(draft: draft, panel: panel, icon: icon,
+                                                       offset: reduceMotion ? (showingPages ? 0 : moving ? panel.columns : offset) : offset),
+                              color: draft.color,
+                              brightness: draft.brightness,
+                              visibleColumns: showingPages && !reduceMotion ? visibleColumns : nil)
+                }
+            }
                 .aspectRatio(CGFloat(panel.columns) / CGFloat(panel.rows), contentMode: .fit)
                 .frame(maxWidth: .infinity)
                 .padding(drawing == nil ? 8 : 4).frame(maxWidth: .infinity)
                 .background(Color("black"), in: RoundedRectangle(cornerRadius: 12))
-                .accessibilityLabel(drawing != nil ? "Dessin personnalisé" : icon ? draft.pictogram.rawValue : draft.message)
-                .accessibilityValue(draft.isOn ? "Aperçu allumé" : "Aperçu éteint")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(drawing != nil ? drawingName : icon ? draft.pictogram.rawValue : draft.message)
+                .accessibilityValue(draft.isOn && draft.brightness > 0 && (drawing?.contains { $0 != .black } ?? (draft.color != .black))
+                                    ? "Aperçu allumé" : "Aperçu éteint")
             if drawing == nil {
             HStack {
                 Text(draft.scrollMode.rawValue).font(.caption2)
@@ -180,23 +281,36 @@ struct PreviewPanel: View {
 }
 
 struct PixelGrid: View {
-    let grid: [[Bool]]
-    let color: Color
-    var brightness = 100.0
-    var visibleColumns: Int? = nil
+    let pixels: [LEDColor]
+    let columns: Int
+    let brightness: Double
+    var visibleColumns: Int?
+
+    init(pixels: [LEDColor], columns: Int = 32, brightness: Double = 100, visibleColumns: Int? = nil) {
+        self.pixels = pixels
+        self.columns = columns
+        self.brightness = brightness
+        self.visibleColumns = visibleColumns
+    }
+
+    init(grid: [[Bool]], color: LEDColor, brightness: Double = 100, visibleColumns: Int? = nil) {
+        self.init(pixels: grid.joined().map { $0 ? color : .black }, columns: grid.first?.count ?? 0,
+                  brightness: brightness, visibleColumns: visibleColumns)
+    }
+
     var body: some View {
         Canvas { context, size in
-            guard let columns = grid.first?.count, columns > 0, !grid.isEmpty else { return }
-            let step = min(size.width / CGFloat(columns), size.height / CGFloat(grid.count))
-            for y in grid.indices {
-                for x in grid[y].indices {
-                    let rect = CGRect(x: CGFloat(x) * step + step * 0.19,
-                                      y: CGFloat(y) * step + step * 0.19,
-                                      width: step * 0.62, height: step * 0.62)
-                    let lit = grid[y][x] && brightness > 0 && x < (visibleColumns ?? columns)
-                    context.fill(Path(roundedRect: rect, cornerRadius: step * 0.06),
-                                 with: .color(lit ? color.opacity(0.4 + brightness * 0.006) : Color("pixelOff")))
-                }
+            guard columns > 0, pixels.count >= columns else { return }
+            let step = min(size.width / CGFloat(columns), size.height / CGFloat(pixels.count / columns))
+            let unlitColor = Color("pixelOff")
+            for (index, color) in pixels.enumerated() {
+                let x = index % columns, y = index / columns
+                let rect = CGRect(x: CGFloat(x) * step + step * 0.19,
+                                  y: CGFloat(y) * step + step * 0.19,
+                                  width: step * 0.62, height: step * 0.62)
+                let lit = color != .black && brightness > 0 && x < (visibleColumns ?? columns)
+                let fill = lit ? color.swiftUIColor.opacity(0.4 + brightness * 0.006) : unlitColor
+                context.fill(Path(roundedRect: rect, cornerRadius: step * 0.06), with: .color(fill))
             }
         }.accessibilityHidden(true)
     }

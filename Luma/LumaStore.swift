@@ -19,27 +19,57 @@ final class LumaStore {
     private(set) var visualizerStarting = false
     private(set) var visualizerLevels = [UInt8](repeating: 0, count: 32)
     var isDrawing = false
-    var selectedDrawing: DrawingFavorite?
-    var drawingFavorites: [DrawingFavorite] = [] { didSet { saveDrawingFavorites() } }
-    var drawing: [Bool] = Array(repeating: false, count: 256) {
-        didSet { defaults.set(drawing, forKey: "luma.drawing.v2") }
+    private enum IconSelection {
+        case pictogram, drawing(DrawingFavorite), allColors
     }
-    private(set) var displayedDrawing: [Bool]?
-    private(set) var displayedDraft: Draft?
-    private(set) var displayedIcon = false
+    private var iconSelection: IconSelection = .pictogram
+    var selectedDrawing: DrawingFavorite? {
+        if case .drawing(let favorite) = iconSelection { return favorite }
+        return nil
+    }
+    var isColorTestSelected: Bool {
+        if case .allColors = iconSelection { return true }
+        return false
+    }
+    var iconPixels: [LEDColor]? { isColorTestSelected ? PixelRenderer.allColors : selectedDrawing?.pixels }
+    var drawingFavorites: [DrawingFavorite] = [] { didSet { saveDrawingFavorites() } }
+    var drawing = Array(repeating: LEDColor.black, count: 256) {
+        didSet {
+            do { defaults.set(try JSONEncoder().encode(drawing), forKey: Self.drawingKey) }
+            catch { storageError = "Le dessin n’a pas pu être enregistré." }
+        }
+    }
+    var hasDrawing: Bool { drawing.contains { $0 != .black } }
+    private struct DisplayContent {
+        var draft: Draft
+        var icon = false
+        var pixels: [LEDColor]?
+        var colorTest = false
+    }
+    private var displayed: DisplayContent?
+    var displayedDrawing: [LEDColor]? { displayed?.pixels }
+    var displayedColorTest: Bool { displayed?.colorTest ?? false }
+    var displayedDraft: Draft? { displayed?.draft }
+    var displayedIcon: Bool { displayed?.icon ?? false }
+    private(set) var isSendingDisplay = false
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let bluetooth = LumaBluetooth()
+    @ObservationIgnored private let sendDisplayPackets: (([Data], @escaping (Bool) -> Void) -> Void)?
     @ObservationIgnored private let audio = AudioVisualizer()
     @ObservationIgnored private var visualizerRequested = false
     private static let storageKey = "luma.draft.v1"
+    private static let drawingKey = "luma.drawing.v3"
+    private static let drawingFavoritesKey = "luma.drawingFavorites.v3"
 
-    init(defaults: UserDefaults = .standard) {
+    private struct LegacyDrawingFavorite: Decodable {
+        let id: UUID
+        let pixels: [Bool]
+        let color: LEDColor
+    }
+
+    init(defaults: UserDefaults = .standard, sendDisplayPackets: (([Data], @escaping (Bool) -> Void) -> Void)? = nil) {
         self.defaults = defaults
-        let drawingKey = defaults.object(forKey: "luma.drawing.v2") != nil ? "luma.drawing.v2" : "luma.drawing.v1"
-        if let saved = defaults.object(forKey: drawingKey) {
-            if let pixels = saved as? [Bool], let restored = Self.expandDrawing(pixels) { drawing = restored }
-            else { storageError = "Le dessin enregistré n’a pas pu être restauré." }
-        }
+        self.sendDisplayPackets = sendDisplayPackets
         if let data = defaults.data(forKey: Self.storageKey) {
             do {
                 let saved = try JSONDecoder().decode(Draft.self, from: data)
@@ -56,28 +86,57 @@ final class LumaStore {
         } else {
             draft = Draft()
         }
-        let favoritesKey = defaults.object(forKey: "luma.drawingFavorites.v2") != nil
-            ? "luma.drawingFavorites.v2" : "luma.drawingFavorites.v1"
-        if let stored = defaults.object(forKey: favoritesKey) {
+        let rgbDrawing = defaults.object(forKey: Self.drawingKey)
+        let storedDrawing = rgbDrawing
+            ?? defaults.object(forKey: "luma.drawing.v2") ?? defaults.object(forKey: "luma.drawing.v1")
+        if let storedDrawing {
             do {
-                guard let data = stored as? Data else { throw CocoaError(.coderReadCorrupt) }
-                let saved = try JSONDecoder().decode([DrawingFavorite].self, from: data)
+                if rgbDrawing == nil {
+                    guard let pixels = storedDrawing as? [Bool] else { throw CocoaError(.coderReadCorrupt) }
+                    drawing = try Self.expandDrawing(pixels, color: draft.color)
+                    defaults.set(try JSONEncoder().encode(drawing), forKey: Self.drawingKey)
+                } else {
+                    guard let data = storedDrawing as? Data else { throw CocoaError(.coderReadCorrupt) }
+                    let pixels = try JSONDecoder().decode([LEDColor].self, from: data)
+                    guard pixels.count == 256 else { throw CocoaError(.coderReadCorrupt) }
+                    drawing = pixels
+                }
+            } catch {
+                storageError = "Le dessin enregistré n’a pas pu être restauré."
+            }
+        }
+        let storedFavorites = defaults.object(forKey: Self.drawingFavoritesKey)
+            ?? defaults.object(forKey: "luma.drawingFavorites.v2") ?? defaults.object(forKey: "luma.drawingFavorites.v1")
+        if let storedFavorites {
+            do {
+                guard let data = storedFavorites as? Data else { throw CocoaError(.coderReadCorrupt) }
+                let decoder = JSONDecoder()
+                let saved: [DrawingFavorite]
+                if defaults.object(forKey: Self.drawingFavoritesKey) != nil {
+                    saved = try decoder.decode([DrawingFavorite].self, from: data)
+                } else {
+                    saved = try decoder.decode([LegacyDrawingFavorite].self, from: data).map {
+                        DrawingFavorite(id: $0.id, pixels: try Self.expandDrawing($0.pixels, color: $0.color))
+                    }
+                }
                 guard saved.count <= 20, Set(saved.map(\.id)).count == saved.count,
-                      saved.allSatisfy({ ($0.pixels.count == 64 || $0.pixels.count == 256) && $0.pixels.contains(true) }) else {
+                      saved.allSatisfy({ $0.pixels.count == 256 && $0.pixels.contains { $0 != .black } }) else {
                     throw CocoaError(.coderReadCorrupt)
                 }
-                drawingFavorites = saved.map { DrawingFavorite(id: $0.id, pixels: Self.expandDrawing($0.pixels)!, color: $0.color) }
+                drawingFavorites = saved
             } catch {
                 storageError = "Tes dessins favoris n’ont pas pu être restaurés."
             }
         }
     }
 
-    private static func expandDrawing(_ pixels: [Bool]) -> [Bool]? {
-        if pixels.count == 256 { return pixels }
-        guard pixels.count == 64 else { return nil }
-        var expanded = Array(repeating: false, count: 256)
-        for index in pixels.indices { expanded[(index / 8) * 32 + 12 + index % 8] = pixels[index] }
+    private static func expandDrawing(_ pixels: [Bool], color: LEDColor) throws -> [LEDColor] {
+        // A legacy black drawing could still have an editable shape.
+        let ink = color == .black ? .citron : color
+        if pixels.count == 256 { return pixels.map { $0 ? ink : .black } }
+        guard pixels.count == 64 else { throw CocoaError(.coderReadCorrupt) }
+        var expanded = Array(repeating: LEDColor.black, count: 256)
+        for index in pixels.indices where pixels[index] { expanded[(index / 8) * 32 + 12 + index % 8] = ink }
         return expanded
     }
 
@@ -278,21 +337,29 @@ final class LumaStore {
         }
     }
 
-    private func sendCurrent(completion: @escaping (Bool) -> Void) {
-        let content = displayedDraft ?? draft
-        var packets = [PixelRenderer.displaySettingsPacket(content), Data([0x46, 0])]
-        let validMessage = content.isOn && !displayedIcon && PixelRenderer.validationError(content.message) == nil
-        if validMessage && content.scrollMode == .appearance {
-            packets.append(contentsOf: PixelRenderer.appearancePackets(content.message, panel: panel, speed: content.speed))
-        } else if validMessage && PixelRenderer.shouldScroll(content.message, panel: panel, mode: content.scrollMode) {
+    private func sendContent(_ content: DisplayContent, completion: @escaping (Bool) -> Void) {
+        let draft = content.draft
+        var packets = [PixelRenderer.displaySettingsPacket(draft), Data([0x46, 0])]
+        let validMessage = draft.isOn && !content.icon && PixelRenderer.validationError(draft.message) == nil
+        if draft.isOn, let pixels = content.pixels {
+            packets.append(contentsOf: PixelRenderer.rgbFramePackets(pixels))
+        } else if validMessage && draft.scrollMode == .appearance {
+            packets.append(contentsOf: PixelRenderer.appearancePackets(draft.message, panel: panel, speed: draft.speed))
+        } else if validMessage && PixelRenderer.shouldScroll(draft.message, panel: panel, mode: draft.scrollMode) {
             packets.append(Data([0x47, 0]))
-            packets.append(contentsOf: PixelRenderer.scrollPackets(content.message, speed: content.speed))
+            packets.append(contentsOf: PixelRenderer.scrollPackets(draft.message, speed: draft.speed))
         } else {
             packets.append(Data([0x47, 0]))
-            let grid = PixelRenderer.grid(draft: content, panel: panel, icon: displayedIcon, drawing: displayedDrawing)
+            let grid = PixelRenderer.grid(draft: draft, panel: panel, icon: content.icon)
             packets.append(contentsOf: PixelRenderer.framePackets(grid))
         }
-        bluetooth.send(packets, completion: completion)
+        isSendingDisplay = true
+        let finish: (Bool) -> Void = { [weak self] success in
+            self?.isSendingDisplay = false
+            completion(success)
+        }
+        if let sendDisplayPackets { sendDisplayPackets(packets, finish) }
+        else { bluetooth.send(packets, completion: finish) }
     }
 
     func toggleFavorite() {
@@ -306,46 +373,61 @@ final class LumaStore {
     }
 
     func display() {
-        guard isReady, tab == .icons || PixelRenderer.validationError(draft.message) == nil else { return }
+        guard isReady, !isSendingDisplay, tab == .icons || PixelRenderer.validationError(draft.message) == nil else { return }
+        let pixels = tab == .icons ? (isDrawing ? drawing : iconPixels) : nil
+        guard canDisplay(pixels) else { return }
         stopVisualizer()
         stopOBD()
         stopTranscription()
-        draft.isOn = true
-        displayedDraft = draft
-        displayedIcon = tab == .icons
-        displayedDrawing = displayedIcon ? (isDrawing ? drawing : selectedDrawing?.pixels) : nil
-        sendCurrent { [weak self] success in
-            if success { self?.sheet = .sent }
-            else { self?.storageError = "Envoi Bluetooth impossible." }
+        var content = DisplayContent(draft: draft, icon: tab == .icons, pixels: pixels,
+                                     colorTest: tab == .icons && !isDrawing && isColorTestSelected)
+        content.draft.isOn = true
+        sendContent(content) { [weak self] success in
+            guard let self else { return }
+            if success {
+                draft.isOn = true
+                displayed = content
+                sheet = .sent
+            } else { storageError = "Envoi Bluetooth impossible." }
         }
     }
 
     func apply() {
-        guard isReady else { return }
+        guard isReady, !isSendingDisplay, canDisplay(draft.isOn ? displayedDrawing : nil) else { return }
         stopVisualizer()
         stopOBD()
         stopTranscription()
-        if displayedDraft != nil {
-            displayedDraft?.brightness = draft.brightness
-            displayedDraft?.scrollMode = draft.scrollMode
-            displayedDraft?.speed = draft.speed
-            displayedDraft?.isOn = draft.isOn
-        }
-        sendCurrent { [weak self] success in
-            if success { self?.sheet = .applied }
+        var content = displayed ?? DisplayContent(draft: draft)
+        content.draft.brightness = draft.brightness
+        content.draft.scrollMode = draft.scrollMode
+        content.draft.speed = draft.speed
+        content.draft.isOn = draft.isOn
+        sendContent(content) { [weak self] success in
+            if success { self?.displayed = content; self?.sheet = .applied }
             else { self?.storageError = "Envoi Bluetooth impossible." }
         }
     }
 
+    private func canDisplay(_ pixels: [LEDColor]?) -> Bool {
+        if pixels != nil && bluetooth.requiresRGBUpdate {
+            storageError = "Mets le programme du panneau à jour pour afficher les couleurs par LED."
+            return false
+        }
+        return true
+    }
+
     func clear() {
+        guard isReady, !isSendingDisplay else { return }
         stopVisualizer()
         stopOBD()
         stopTranscription()
-        draft.isOn = false
-        displayedDraft = nil
-        displayedDrawing = nil
         sheet = nil
-        sendCurrent { [weak self] success in if !success { self?.storageError = "Effacement Bluetooth impossible." } }
+        var blank = draft
+        blank.isOn = false
+        sendContent(DisplayContent(draft: blank)) { [weak self] success in
+            if success { self?.draft.isOn = false; self?.displayed = nil }
+            else { self?.storageError = "Effacement Bluetooth impossible." }
+        }
     }
 
     func disconnect() {
@@ -359,39 +441,46 @@ final class LumaStore {
     }
 
     func clearDrawing() {
-        drawing = Array(repeating: false, count: 256)
+        drawing = Array(repeating: .black, count: 256)
         sheet = nil
     }
 
     var isDrawingFavorite: Bool {
-        drawingFavorites.contains { $0.pixels == drawing && $0.color == draft.color }
+        drawingFavorites.contains { $0.pixels == drawing }
     }
 
     func validateDrawing() {
-        guard drawing.contains(true) else { return }
-        selectedDrawing = drawingFavorites.first { $0.pixels == drawing && $0.color == draft.color }
-            ?? DrawingFavorite(pixels: drawing, color: draft.color)
+        guard hasDrawing else { return }
+        let favorite = drawingFavorites.first { $0.pixels == drawing }
+            ?? DrawingFavorite(pixels: drawing)
+        iconSelection = .drawing(favorite)
         isDrawing = false
     }
 
     func toggleDrawingFavorite() {
-        if let index = drawingFavorites.firstIndex(where: { $0.pixels == drawing && $0.color == draft.color }) {
+        if let index = drawingFavorites.firstIndex(where: { $0.pixels == drawing }) {
             drawingFavorites.remove(at: index)
         } else {
-            guard drawing.contains(true), drawingFavorites.count < 20 else { return }
-            drawingFavorites.append(DrawingFavorite(pixels: drawing, color: draft.color))
+            guard hasDrawing, drawingFavorites.count < 20 else { return }
+            drawingFavorites.append(DrawingFavorite(pixels: drawing))
         }
     }
 
     func selectDrawing(_ favorite: DrawingFavorite) {
         drawing = favorite.pixels
-        draft.color = favorite.color
-        selectedDrawing = favorite
+        iconSelection = .drawing(favorite)
         isDrawing = false
     }
 
+    func selectPictogram(_ icon: Pictogram) {
+        iconSelection = .pictogram
+        draft.pictogram = icon
+    }
+
+    func selectAllColors() { iconSelection = .allColors }
+
     private func saveDrawingFavorites() {
-        do { defaults.set(try JSONEncoder().encode(drawingFavorites), forKey: "luma.drawingFavorites.v2") }
+        do { defaults.set(try JSONEncoder().encode(drawingFavorites), forKey: Self.drawingFavoritesKey) }
         catch { storageError = "Tes dessins favoris n’ont pas pu être enregistrés." }
     }
 

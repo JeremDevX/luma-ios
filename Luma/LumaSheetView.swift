@@ -11,7 +11,8 @@ struct LumaSheetView: View {
                 FigmaIcon(asset: (sheet == .clear || sheet == .clearDrawing) ? "20f26" : "7f435")
                 LumaTitle(title: title, subtitle: copy)
                 if sheet == .sent, let draft = store.displayedDraft {
-                    PreviewPanel(draft: draft, panel: store.panel, icon: store.displayedIcon, drawing: store.displayedDrawing)
+                    PreviewPanel(draft: draft, panel: store.panel, icon: store.displayedIcon, drawing: store.displayedDrawing,
+                                 drawingName: store.displayedColorTest ? "256 couleurs" : "Dessin personnalisé")
                 }
                 switch sheet {
                 case .clear:

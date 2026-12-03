@@ -22,7 +22,7 @@ struct ToolsView: View {
                     .font(.caption).foregroundStyle(Color("muted"))
                 PixelGrid(grid: (0..<8).map { row in
                     store.visualizerLevels.map { Int($0) > 7 - row }
-                }, color: Color(store.draft.color.asset))
+                }, color: store.draft.color)
                     .aspectRatio(4, contentMode: .fit).padding(8).background(.black, in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityLabel("Niveaux sonores")
                 if store.visualizerActive {

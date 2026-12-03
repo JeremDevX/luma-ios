@@ -1,12 +1,14 @@
 # Spécification de l’application Luma
 
-Version du document 0.7 · 18 novembre 2026.
+Version du document 0.9 · 3 décembre 2026.
 
 ## Connexion ESP32-C3
 
-L’application recherche le service BLE `7A2F0008-CB86-4B6D-8F78-38D24B9E1940` et envoie les commandes à la caractéristique `7A2F0002-CB86-4B6D-8F78-38D24B9E1940`. L’ESP32-C3 Mini pilote une matrice RGB WS2812B de 32 × 8 sur GPIO4. L’iPhone envoie les réglages dans un paquet `[0x0A, luminosité, rouge, vert, bleu]`. La luminosité va de 0 à 100 %, chaque canal RGB de 0 à 255. À 0 %, la matrice est éteinte. Les messages, icônes, dessins et activités utilisent la couleur sélectionnée. Les messages programmés reprennent la couleur courante du panneau.
+L’application recherche le service BLE `7A2F0008-CB86-4B6D-8F78-38D24B9E1940` de l’ESP32-C3 Mini qui pilote une matrice RGB WS2812B de 32 × 8 sur GPIO4. La caractéristique `7A2F0002-CB86-4B6D-8F78-38D24B9E1940` reçoit les commandes existantes, dont le paquet de réglages `[0x0A, luminosité, rouge, vert, bleu]`. La luminosité s’applique à tous les modes, de 0 % (éteint) à 100 %. Les canaux RGB vont de 0 à 255. Les messages, pictogrammes et activités utilisent une couleur globale. Les messages programmés reprennent la couleur courante du panneau.
 
-Chaque image fixe est envoyée en deux paquets de 17 octets puis transmise à la chaîne de LED après réception complète. Le texte défilant arrive en fragments ordonnés et l’ESP32 l’anime même après déconnexion. La liaison est accessible sans authentification. L’acquittement BLE confirme l’écriture de la commande. Le rendu visuel doit être vérifié sur la matrice.
+Une image fixe monochrome est envoyée en deux paquets de 17 octets puis transmise à la chaîne de LED après réception complète. Le texte défilant arrive en fragments ordonnés et l’ESP32 l’anime même après déconnexion. La liaison est accessible sans authentification. L’acquittement BLE confirme l’écriture de la commande. Le rendu visuel doit être vérifié sur la matrice.
+
+Le dessin et le mode « 256 couleurs » utilisent la caractéristique d’écriture `7A2F0022-CB86-4B6D-8F78-38D24B9E1940` dans le même service. Chaque paquet contient `0x22`, un décalage d’octet sur deux octets en ordre faible d’abord, puis 1 à 17 octets RGB. Le flux de 768 octets contient trois octets par LED, rouge, vert puis bleu, de gauche à droite et de haut en bas. Le noir éteint une LED. Un décalage de zéro démarre une nouvelle image. L’ESP32 applique la luminosité et affiche toute la matrice en une mise à jour après réception complète dans l’ordre. Une interruption annule l’image incomplète. Les clients iOS et web demandent une mise à jour de l’ESP32 si la caractéristique RGB est absente. Les autres modes restent compatibles avec le firmware précédent qui utilise le même service BLE.
 
 État le 18 novembre 2026. Compilations ESP32 et iPhone réussies, tests du moteur et 30 tests unitaires iOS sur simulateur réussis. Montage, ordre des pixels et liaison réelle à vérifier.
 
@@ -73,6 +75,8 @@ La référence visuelle est la [maquette Figma Projet LED IoT](https://www.figma
 | Typographie | Police système Apple à la place de Manrope | Choix de l’utilisateur |
 | Matériel | Matrice WS2812B RGB 32 × 8, alimentée en 5 V par une alimentation 20 A | Dimensions et matériel communiqués par l’utilisateur |
 | Contrôleur | ESP32-C3 Mini alimenté par USB-C, GPIO4 pour les données, masse commune | Carte et alimentation communiquées par l’utilisateur, GPIO4 retenu pour le montage |
+| Sélection de la couleur | Nuancier visuel et réglage des canaux rouge, vert et bleu de 0 à 255 | Demande du 3 décembre 2026 |
+| Affichage multicolore | Couleur par LED dans les dessins et mode fixe de 256 couleurs distinctes, sur iOS, le web et l’ESP32 | Demande du 3 décembre 2026 |
 | Première livraison | Démonstration locale clairement signalée | Absence de spécification matérielle confirmée par l’utilisateur |
 | Documentation | Spécification tenue à jour avec le développement | Demande du 30 septembre 2026 |
 
@@ -85,9 +89,10 @@ Les valeurs par défaut et les limites ci-dessous décrivent l’implémentation
 | Connexion au panneau Luma | Développé | Un panneau à la fois, vérification matérielle à effectuer |
 | Saisie libre et validation d’un message | Développé | Alphabet pixel défini, 60 caractères maximum |
 | Aperçu matriciel et défilement | Développé | Rendu sur le téléphone |
-| Palette de couleurs | Développé | Une couleur par image sur la matrice RGB |
+| Six couleurs rapides et sélecteur RGB | Développé | Couleur globale pour les messages et pictogrammes. Couleur du pinceau dans l’éditeur. |
 | Galerie de six pictogrammes | Développé | Dessins prédéfinis de 8 × 8 LED |
-| Création d’un dessin personnel | Développé | Grille 32 × 8, quatre carrés sélectionnables, glissement, validation, sauvegarde locale |
+| Création d’un dessin personnel | Développé | Grille RGB 32 × 8, quatre carrés sélectionnables, pinceau et gomme, glissement, validation, sauvegarde locale |
+| Mode 256 couleurs | Développé | Image fixe, firmware RGB requis, vérification sur la matrice à effectuer |
 | Ajout, retrait et rappel de favoris | Développé | 20 messages et 20 dessins maximum, listes distinctes |
 | Luminosité, vitesse et mode de défilement | Développé | Réglages transmis au panneau par BLE |
 | Allumage et effacement | Développé | Envoi d’une image vide pour l’extinction |
@@ -106,10 +111,10 @@ La version actuelle utilise un seul panneau « Luma », couleur, monté sur la p
 | Propriété | Luma |
 |---|---|
 | Matrice | 32 colonnes × 8 lignes, soit 256 LED |
-| Couleurs | Citron, Blanc, Ambre, Corail, Azur, Lavande |
+| Couleurs | Citron, Blanc, Ambre, Corail, Azur et Lavande en accès rapide, plus 256 niveaux par canal RGB |
 | Capacité de texte fixe | 5 caractères |
 | Pictogrammes | 8 × 8 LED, centrés dans les colonnes 13 à 20 |
-| Dessin personnel | 32 × 8 LED, modifiable carré par carré |
+| Dessin personnel | 32 × 8 LED, couleur par LED, modifiable carré par carré |
 
 L’utilisateur a confirmé le type WS2812B et la dimension de cette [référence AliExpress](https://fr.aliexpress.com/item/1005002399031444.html). Le programme utilise par défaut un ordre GRB et un câblage en zigzag par colonnes, avec la première LED en haut à gauche. L’ordre et l’orientation restent à vérifier sur l’exemplaire.
 
@@ -131,17 +136,25 @@ L’écran « Ton message », sous-titré « Écris, puis affiche. », contient 
 
 « Afficher sur le panneau » est désactivé si le texte est invalide. Cette action envoie le message, sa couleur et ses réglages. Après l’acquittement Bluetooth, « Commande transmise » montre un aperçu et invite à vérifier le panneau.
 
+### Sélection des couleurs
+
+Message, Icônes et l’éditeur de dessin partagent les six couleurs rapides. Le sélecteur de couleur personnalisée propose le nuancier iOS, un aperçu et trois canaux réglables de 0 à 255. Les boutons + et − ajustent chaque canal par pas de 1. « Utiliser » applique la couleur à l’aperçu du message ou du pictogramme, ou sélectionne la couleur du pinceau. Les pixels déjà peints gardent leur couleur jusqu’à ce qu’on les retouche. « Annuler » conserve la couleur précédente. Le sélecteur indique la couleur personnalisée par son code hexadécimal.
+
 ### Onglet Icônes et dessin personnel
 
-L’écran « Icônes » propose six pictogrammes et « ＋ Créer un dessin ». Choisir Sourire, Cœur, Flèche, Soleil, Clin d’œil ou Pause met à jour l’aperçu. Le choix de couleur s’applique au contenu courant. Les pictogrammes et dessins ne dépendent pas de la validité du texte.
+L’écran « Icônes » propose six pictogrammes, « ＋ Créer un dessin » et « 256 couleurs ». Choisir Sourire, Cœur, Flèche, Soleil, Clin d’œil ou Pause met à jour l’aperçu. Le choix de couleur s’applique au pictogramme sélectionné. Les pictogrammes, dessins et 256 couleurs peuvent être affichés quel que soit le texte saisi.
 
-« Ton dessin » présente l’aperçu du panneau, quatre grilles interactives 8 × 8 sélectionnables et la palette. Le premier pixel touché détermine le mode du geste : s’il est éteint, le glissement allume ; s’il est allumé, le glissement efface. Ce mode reste constant jusqu’au relâchement, même si le doigt repasse sur un pixel ou traverse un pixel d’un état différent. Les pixels traversés entre deux positions du doigt sont remplis pour éviter les trous lors d’un mouvement rapide. Sortir de la grille ne modifie aucun pixel ; rentrer dans la grille conserve le mode du geste sans relier les positions extérieures. Le glissement commencé dans la grille dessine ; le défilement de la page reste disponible en dehors de la grille. Les pixels restent actionnables individuellement par les fonctions d’accessibilité.
+« Ton dessin » présente l’aperçu du panneau, quatre grilles interactives 8 × 8 sélectionnables, la palette et la gomme. Avec le pinceau, commencer sur un pixel de la couleur choisie déclenche l’effacement. Commencer sur un pixel éteint ou d’une autre couleur permet de le peindre ou de le recolorer. La gomme efface quelle que soit la couleur du premier pixel. Le geste conserve son mode et sa couleur jusqu’au relâchement et remplit les pixels entre deux positions du doigt pour éviter les trous. Sortir de la grille ne modifie aucun pixel. Rentrer dans la grille conserve le mode du geste sans relier les positions extérieures. La page défile en dehors de la grille. Les pixels restent actionnables individuellement par les fonctions d’accessibilité.
 
 Le brouillon est sauvegardé automatiquement. « Valider le dessin » conserve une copie du dessin courant et revient aux Icônes, où ce dessin est sélectionné dans l’aperçu. Il peut ensuite être affiché avec « Afficher sur le panneau ». Valider n’envoie aucune commande et n’ajoute pas automatiquement un favori. Un dessin vide ne peut pas être validé ni ajouté aux favoris.
 
-« Ajouter aux favoris » conserve la forme et la couleur ; le bouton devient « Retirer des favoris » quand cette combinaison est déjà enregistrée. Les dessins favoris sont accessibles dans l’écran Icônes et peuvent être rappelés pour affichage ou modification. Un appui long sur un favori permet de le retirer. La limite est de 20 dessins favoris, distincte des 20 messages favoris ; aucune copie identique de forme et de couleur n’est ajoutée par le bouton. La liste persiste entre les lancements.
+« Ajouter aux favoris » conserve la couleur de chaque pixel. Le bouton devient « Retirer des favoris » quand la même image est déjà enregistrée. Les dessins favoris sont accessibles dans l’écran Icônes et peuvent être rappelés pour affichage ou modification. Un appui long sur un favori permet de le retirer. La liste conserve jusqu’à 20 dessins entre les lancements, en plus des 20 messages favoris.
 
 « Retour aux icônes » revient à l’écran précédent sans valider les modifications ; le brouillon reste sauvegardé, et le contenu précédemment validé reste sélectionné. « Effacer le dessin » demande confirmation puis vide uniquement le brouillon. Modifier ou effacer le brouillon, ou retirer un favori, ne change pas le dessin validé ni le contenu déjà affiché.
+
+### Mode 256 couleurs
+
+Choisir **256 couleurs** dans **Icônes**, puis **Afficher sur le panneau**, sur iOS ou le web. Le motif fixe combine 8 niveaux de rouge, 8 niveaux de vert et 4 niveaux de bleu. Les 256 LED s’allument ensemble et le motif laisse le brouillon et les favoris disponibles. La luminosité du panneau s’applique au motif. De 3 à 100 %, les valeurs RGB restent distinctes après l’arrondi du firmware. À 1 ou 2 %, certaines couleurs se confondent. À 0 %, toutes les LED s’éteignent.
 
 ### Onglet Panneau
 
@@ -168,7 +181,7 @@ Le rendu convertit le texte en majuscules et normalise les accents Unicode. Le t
 - En mode Fixe, le texte tient immobile. Un texte trop large est tronqué par les limites du panneau ; aucune réduction de police n’est appliquée.
 - En mode Toujours, le texte défile même s’il tient dans la matrice.
 - Les vitesses locales correspondent à un déplacement d’une colonne toutes les 100 ms, 50 ms ou 20 ms. La cadence réelle dépend du temps de mise à jour des matrices.
-- Les pictogrammes restent fixes. Les réglages de défilement concernent le texte.
+- Les pictogrammes, dessins et 256 couleurs restent fixes. Les réglages de défilement concernent le texte.
 - La luminosité varie de 0 à 100 %. À 0 %, la matrice et son aperçu s’éteignent.
 - La pause de l’aperçu agit uniquement sur son animation locale.
 
@@ -193,6 +206,8 @@ L’étoile ajoute ou retire le texte normalisé des favoris. Un message invalid
 
 Le téléphone conserve les dessins favoris et leurs couleurs, le brouillon du dessin personnel de 256 pixels, le message, la couleur, le pictogramme, la luminosité, le mode de défilement, la vitesse, l’état d’allumage du brouillon et les favoris. La sauvegarde est locale, dans les préférences de l’application.
 
+Les couleurs personnalisées sont sauvegardées avec leurs trois canaux RGB. Les anciens noms de couleurs restent lisibles. L’application migre les brouillons et favoris monochromes v1 et v2 vers une couleur par pixel. Les dessins 8 × 8 restent centrés. Les anciens brouillons reprennent la couleur globale enregistrée et les favoris leur couleur enregistrée. Les pixels peints en noir dans un ancien dessin deviennent Citron pour préserver la forme éditable. Les sauvegardes du nouveau format utilisent des clés distinctes.
+
 Au lancement, l’application revient à l’accueil et reprend le brouillon sauvegardé. Le contenu affiché lors de la dernière commande ainsi que la sélection du dessin validé sont propres à la session de l’app.
 
 Si les données enregistrées ne peuvent pas être restaurées, l’application revient aux valeurs initiales et informe l’utilisateur. Aucune synchronisation cloud, télémétrie ou gestion de compte n’est implémentée.
@@ -201,13 +216,13 @@ Si les données enregistrées ne peuvent pas être restaurées, l’application 
 
 La version actuelle reprend les couleurs et ressources graphiques de Figma, un thème sombre et la police système Apple. Les onglets, curseurs, sélecteurs et interrupteurs sont des contrôles iOS natifs. Les différences visuelles avec la maquette incluent ces contrôles, la typographie et le bandeau de démonstration.
 
-Le texte utilise Dynamic Type. La galerie passe à deux colonnes pour les grandes tailles d’accessibilité. Les principaux contrôles possèdent des libellés d’accessibilité. Chaque pixel du dessin annonce sa ligne, sa colonne et son état. La réduction des animations désactive le défilement automatique de l’aperçu ; les animations s’arrêtent aussi quand l’application est inactive.
+Le texte utilise Dynamic Type. La galerie passe à deux colonnes pour les grandes tailles d’accessibilité. Les principaux contrôles possèdent des libellés d’accessibilité. Chaque pixel du dessin annonce sa ligne, sa colonne et sa couleur ou son état éteint. La réduction des animations désactive le défilement automatique de l’aperçu ; les animations s’arrêtent aussi quand l’application est inactive.
 
 La prise en charge de ces fonctions est implémentée. Un audit complet avec VoiceOver, les grandes tailles de texte et sur iPhone physique reste à effectuer.
 
 ## Validation matérielle
 
-Sur l’iPhone et la matrice, vérifier la découverte Bluetooth, les six couleurs, la luminosité, le défilement, l’extinction et la reconnexion. Un dessin en L dans le coin supérieur gauche permet de vérifier l’orientation et l’enchaînement des LED.
+Sur l’iPhone, le web et la matrice, vérifier l’envoi d’un même dessin avec plusieurs couleurs, le motif 256 couleurs, les réglages de luminosité, le remplacement par un message et l’extinction. Interrompre un envoi RGB puis reconnecter pour vérifier que l’image incomplète ne s’affiche pas et que le transfert suivant aboutit. Un dessin en L dans le coin supérieur gauche permet de vérifier l’orientation et l’enchaînement des LED.
 
 ## Vérification et critères d’acceptation
 
@@ -223,6 +238,9 @@ Version 0.5 : configuration limitée à l’iPhone pour l’app et les tests ; v
 | Sauvegarde du message et du dessin, favoris, restauration et données corrompues | Tests unitaires réussis |
 | Dessin par glissement, mode verrouillé, interpolation et sortie de grille | Tests unitaires et gestes natifs réussis |
 | Validation des dessins, favoris de dessins et rappel avec couleur | Tests unitaires réussis ; validation et ajout/retrait testés dans l’interface |
+| Sélection RGB de 0 à 255, validation et annulation, persistance des couleurs et paquet BLE | Tests unitaires et parcours du sélecteur réussis sur iPhone 17e simulé. Le parcours du sélecteur a ouvert directement l’éditeur pour le test. |
+| Dessin par LED, migration des favoris et mode 256 couleurs | 35 tests unitaires et un parcours d’interface iOS avec transport simulé réussis sur iPhone 17e. 70 tests Vitest, compilation web et parcours Chrome avec Bluetooth simulé réussis. |
+| Réception RGB complète et ordonnée, reprise après rejet et réinitialisation | Tests C++ réussis et firmware compilé pour ESP32-C3. Vérification BLE et rendu sur la matrice à effectuer. |
 | Blocage d’une commande invalide ou hors session prête | Tests unitaires réussis |
 | Connexion unique, couleur, affichage, icône, dessin, effacement, réglages et déconnexion | Test d’interface réussi |
 | Installation et lancement sur l’iPhone de l’utilisateur | Vérifiés par le parcours d’interface réussi sur un iPhone physique sous iOS 27.0 |
@@ -252,6 +270,8 @@ Cette maintenance accompagne les sessions de développement dans ce projet. Aucu
 
 | Date | Évolution | État |
 |---|---|---|
+| 3 décembre 2026 | Dessins avec couleur par LED et mode 256 couleurs sur iOS et le web, transfert RGB vers l’ESP32 | Compilation iPhone et 35 tests unitaires réussis. Parcours iOS et web vérifiés avec transport simulé. 70 tests et compilation web, tests C++ et compilation ESP32-C3 réussis. Liaison et rendu matériels à vérifier. |
+| 3 décembre 2026 | Sélecteur de couleur RGB sur iOS, six couleurs rapides conservées et protocole BLE existant réutilisé | 31 tests unitaires et parcours du sélecteur réussis sur simulateur. Essai Bluetooth et rendu sur la matrice à vérifier. |
 | 18 novembre 2026 | Adaptation iOS et ESP32-C3 Mini à la matrice WS2812B 32 × 8, GPIO4, couleurs RGB et luminosité de 0 à 100 % | Compilations iPhone et ESP32, tests du moteur et 30 tests iOS réussis sur simulateur. Validation matérielle à effectuer. |
 | 4 novembre 2026 | Simulateur OBD sur Mac et compte-tours 32 colonnes, maximum initial 6 000 tr/min | Tests logiciels ; vérification matérielle à effectuer |
 | 4 novembre 2026 | Visualiseur audio par micro iPhone, analyse locale et barres BLE | Tests logiciels ; vérification matérielle à effectuer |

@@ -83,31 +83,39 @@ struct IconsView: View {
         if store.isDrawing {
             DrawingView(store: store)
         } else {
-            EditorPage(title: "Icônes", subtitle: "Choisis une icône.") {
+            EditorPage(title: "Icônes", subtitle: "Choisis ce que tu veux afficher.") {
                 Button("＋ Créer un dessin") { store.isDrawing = true }
                     .buttonStyle(QuietButton()).lumaCard(fill: "raised", radius: 16)
-                PreviewPanel(draft: store.draft, panel: store.panel, icon: true, drawing: store.selectedDrawing?.pixels)
+                PreviewPanel(draft: store.draft, panel: store.panel, icon: true, drawing: store.iconPixels,
+                             drawingName: store.isColorTestSelected ? "256 couleurs" : "Dessin personnalisé")
+                Button { store.selectAllColors() } label: {
+                    Label("256 couleurs", systemImage: store.isColorTestSelected ? "checkmark.circle.fill" : "circle.grid.3x3")
+                }.buttonStyle(QuietButton())
+                    .lumaCard(stroke: store.isColorTestSelected ? "accent" : "line", radius: 16)
+                    .accessibilityAddTraits(store.isColorTestSelected ? .isSelected : [])
                 Text("Choisir une icône").font(.footnote.bold())
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12),
                                         count: typeSize.isAccessibilitySize ? 2 : 3), spacing: 12) {
                     ForEach(Pictogram.allCases) { icon in
-                        Button { store.selectedDrawing = nil; store.isDrawing = false; store.draft.pictogram = icon } label: {
+                        let selected = store.iconPixels == nil && store.draft.pictogram == icon
+                        Button { store.selectPictogram(icon) } label: {
                             VStack(spacing: 10) {
                                 FigmaIcon(asset: icon.asset).frame(height: 48)
                                 Text(icon.rawValue).font(.caption2)
                             }.frame(maxWidth: .infinity).frame(minHeight: 102)
-                                .foregroundStyle(Color(store.selectedDrawing == nil && store.draft.pictogram == icon ? "text" : "muted"))
-                                .lumaCard(fill: store.selectedDrawing == nil && store.draft.pictogram == icon ? "raised" : "surface",
-                                          stroke: store.selectedDrawing == nil && store.draft.pictogram == icon ? "accent" : "line")
+                                .foregroundStyle(Color(selected ? "text" : "muted"))
+                                .lumaCard(fill: selected ? "raised" : "surface", stroke: selected ? "accent" : "line")
                         }.buttonStyle(.plain)
                             .accessibilityLabel(icon.rawValue)
-                            .accessibilityAddTraits(store.selectedDrawing == nil && store.draft.pictogram == icon ? .isSelected : [])
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
                 DrawingFavoritesView(store: store)
-            Text("Icônes en 8 × 8 pixels.")
+                Text("Icônes en 8 × 8 pixels.")
                     .font(.caption2).foregroundStyle(Color("muted"))
-                ColorPalette(selection: $store.draft.color)
+                if store.iconPixels == nil {
+                    ColorPalette(selection: $store.draft.color)
+                }
             }.safeAreaInset(edge: .bottom, spacing: 0) { EditorActions(store: store) }
         }
     }

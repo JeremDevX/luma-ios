@@ -26,38 +26,62 @@ enum Speed: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-enum LEDColor: String, Codable, CaseIterable, Identifiable {
-    case citron = "Citron", white = "Blanc", amber = "Ambre"
-    case coral = "Corail", blue = "Azur", lavender = "Lavande"
-    var id: Self { self }
-    var asset: String {
-        switch self {
-        case .citron: "accent"
-        case .white: "text"
-        case .amber: "amber"
-        case .coral: "red"
-        case .blue: "blue"
-        case .lavender: "purple"
+struct LEDColor: Codable, Hashable {
+    var red: UInt8
+    var green: UInt8
+    var blue: UInt8
+
+    static let black = Self(red: 0, green: 0, blue: 0)
+    static let citron = Self(red: 217, green: 255, blue: 133)
+    static let white = Self(red: 240, green: 245, blue: 237)
+    static let amber = Self(red: 255, green: 198, blue: 133)
+    static let coral = Self(red: 255, green: 118, blue: 105)
+    static let blue = Self(red: 130, green: 200, blue: 255)
+    static let lavender = Self(red: 186, green: 172, blue: 255)
+
+    static let presets: [(color: Self, name: String, swatch: String)] = [
+        (.citron, "Citron", "53a51"),
+        (.white, "Blanc", "f6520"),
+        (.amber, "Ambre", "e47a4"),
+        (.coral, "Corail", "e1918"),
+        (.blue, "Azur", "b189e"),
+        (.lavender, "Lavande", "1f333"),
+    ]
+
+    var name: String { presetName ?? hex }
+    var hex: String { String(format: "#%02X%02X%02X", red, green, blue) }
+
+    private var presetName: String? { Self.presets.first { $0.color == self }?.name }
+
+    init(red: UInt8, green: UInt8, blue: UInt8) {
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        // Existing drafts and drawing favorites store presets by name.
+        if let name = try? container.decode(String.self) {
+            guard let preset = Self.presets.first(where: { $0.name == name }) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown LED color preset")
+            }
+            self = preset.color
+        } else {
+            let channels = try container.decode([UInt8].self)
+            guard channels.count == 3 else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Expected three RGB channels")
+            }
+            self.init(red: channels[0], green: channels[1], blue: channels[2])
         }
     }
-    var rgb: (red: UInt8, green: UInt8, blue: UInt8) {
-        switch self {
-        case .citron: (217, 255, 133)
-        case .white: (240, 245, 237)
-        case .amber: (255, 198, 133)
-        case .coral: (255, 118, 105)
-        case .blue: (130, 200, 255)
-        case .lavender: (186, 172, 255)
-        }
-    }
-    var swatch: String {
-        switch self {
-        case .citron: "53a51"
-        case .white: "f6520"
-        case .amber: "e47a4"
-        case .coral: "e1918"
-        case .blue: "b189e"
-        case .lavender: "1f333"
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        if let presetName {
+            try container.encode(presetName)
+        } else {
+            try container.encode([red, green, blue])
         }
     }
 }
@@ -101,8 +125,7 @@ struct Draft: Codable, Equatable {
 
 struct DrawingFavorite: Codable, Equatable, Identifiable {
     var id = UUID()
-    let pixels: [Bool]
-    let color: LEDColor
+    let pixels: [LEDColor]
 }
 
 enum EditorTab: String, Hashable { case message, icons, tools, settings }
